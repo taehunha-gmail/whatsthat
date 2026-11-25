@@ -1,13 +1,13 @@
 'use strict';
-/* 저게뭐야? v3.16 — 실시간 카메라에 보이는 건물·산 이름표
+/* 저게뭐야? v3.17 — 실시간 카메라에 보이는 건물·산 이름표
    데이터: OpenStreetMap(수도권은 정적 타일 data/, 밖은 Overpass) · 국토교통부 GIS건물통합정보(서울 층수·높이, v3.8) · AWS terrain tiles · 카카오 지도 SDK(건물명) */
-const VER='3.16';
+const VER='3.17';
 const KAKAO_JS='a4bfdb25e1f0c9bf07c07032b4457773';
 const DECL=-8.8;               // 서울 자편각(°, 서쪽) — iOS 나침반은 자북 기준
 const $=id=>document.getElementById(id);
 const S={lat:null,lon:null,acc:null,ground:0,eye:0,floor:1,blds:[],peaks:[],areas:[],
-  M:null,alphaOff:null,cmpOff:null,cmpAcc:null,hold:false,userOff:+(localStorage.hdgOff||0),
-  fov:+(localStorage.fov2||67),maxLabels:+(localStorage.maxLabels||14),showPeaks:true,loading:false,loadedAt:null,labels:[],dots:[],shown:new Set(),pop:null,simple:localStorage.simple!=='0',names:new Map()};
+  M:null,alphaOff:null,cmpOff:null,cmpAcc:null,hold:false,userOff:+(localStorage.getItem('hdgOff'+scrAngle())??localStorage.hdgOff??0),
+  fov:+(localStorage.fov2||67),maxLabels:+(localStorage.maxLabels2||0),showPeaks:true,loading:false,loadedAt:null,labels:[],dots:[],shown:new Set(),pop:null,simple:localStorage.simple!=='0',names:new Map()};
 
 /* ---------- 기하 ---------- */
 const R=6371000, D2R=Math.PI/180;
@@ -263,7 +263,7 @@ function compute(){
         if(keep.some(k=>Math.abs(k.x-c.x)<lim&&Math.abs(k.d-c.d)<0.25*Math.max(k.d,c.d))) DUP.push(c); else keep.push(c); } };
     pass(true,16); pass(false,28);                 // 떠 있던 것이 먼저 자리를 지키고, 새로 뜨려는 것은 28 px 떨어져야 한다
     C.length=0; C.push(...keep.sort((a,b)=>b.score-a.score)); }
-  const cap=S.simple?5:S.maxLabels, popOn=S.pop&&S.pop.until>Date.now();
+  const cap=labelCap(), dimCap=S.simple?2:3, popOn=S.pop&&S.pop.until>Date.now();   // v3.17 화면 크기에 맞춘 개수 · 확인 전(흐린) 이름표는 3개까지(나머지는 점)
   // v3.7 끈끈한 선택 — 한 번 뜬 이름표는 보이는 동안 자리를 지킨다.
   //  · 잠깐 안 보여도 0.8초는 마지막 자리에 둔다  · 다 찼을 때 교체는 «2초 넘게 떠 있던 것 중 가장 약한 것»보다 2배 강할 때만
   const now=Date.now(); S.stick=S.stick||new Map();
@@ -272,7 +272,9 @@ function compute(){
     if(c){ st.seen=now; st.lab={x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:k,dim:c.dim,vr:c.vr,vre:c.vre}; chosen.push(c); }
     else if(now-st.seen<800) grace.push(st.lab); else S.stick.delete(k); }
   chosen.sort((a,b)=>b.score-a.score); chosen.splice(Math.max(0,cap-grace.length));
+  { let k=0; for(let i=0;i<chosen.length;i++) if(chosen[i].dim&&++k>dimCap){ S.stick.delete(chosen[i].grp); chosen.splice(i--,1); } }
   for(const c of C){ if(chosen.includes(c)) continue;
+    if(c.dim&&chosen.filter(x=>x.dim).length>=dimCap&&!(popOn&&S.pop.key===c.grp)) continue;
     if(chosen.length+grace.length<cap||(popOn&&S.pop.key===c.grp)){ chosen.push(c); continue; }
     let wi=-1,ws=1e9; chosen.forEach((x,i)=>{const st=S.stick.get(x.grp); if(st&&now-st.t0>2000&&x.score<ws){ws=x.score;wi=i;}});
     if(wi>=0&&c.score>2*ws){ S.stick.delete(chosen[wi].grp); chosen[wi]=c; } }
@@ -280,7 +282,7 @@ function compute(){
   const L=chosen.map(c=>({x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp,dim:c.dim,vr:c.vr,vre:c.vre})).concat(grace.filter(Boolean)), dots=[];
   for(const c of DUP){ if(popOn&&S.pop.key===c.grp&&!L.some(l=>l.key===c.grp)) L.push({x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp}); }   // 겹쳐서 점이 된 것도 톡 하면 이름이 뜬다
   for(const c of C.concat(DUP)){ if(dots.length>=12) break; if(!L.some(l=>l.key===c.grp)) dots.push({x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp,vr:c.vr,vre:c.vre}); }   // 점도 다음 12개까지만
-  if(S.showPeaks){ const P=[], seen=new Set();
+  if(S.showPeaks&&!S.night){ const P=[], seen=new Set();   // v3.17 밤에는 산이 안 보인다 → 산 이름표를 뺀다(11-24 밤: 안 보이는 산 5~6개가 화면을 덮었다)
     for(const p of S.peaks){
       const q=project(B,p.az,elev(p.top-S.eye,p.d)); if(!q) continue; const [x,y]=q; if(x<0||x>VIEW.W||y<0||y>VIEW.H) continue;
       const ox=Math.floor(x*sc),oy=Math.floor(y*sc),i=(oy*w+ox)*4, pk='⛰'+p.name; S.pkT=S.pkT||new Map();
@@ -292,16 +294,25 @@ function compute(){
     for(const p of [...PU0].sort((a,b)=>sh(b)-sh(a))){ const lim=sh(p)?20:34, j=PU.findIndex(q=>Math.abs(q.x-p.x)<lim&&Math.abs(q.y-p.y)<lim);   // v3.10 같은 산의 두 이름(청계산·망경대)은 하나만 — «…산»을 먼저. 떠 있던 것이 자리를 지킨다(깜빡임 방지)
       if(j<0) PU.push(p); else if(/산$/.test(p.name)&&!/산$/.test(PU[j].name)) PU[j]=p; }
     PU.sort((a,b)=>b.top-a.top);
-    PU.forEach((p,i)=>{ if(!S.simple||i<2) L.push(p); });   // 간단: 높은 산 2개
+    const pcap=S.simple||VIEW.W<VIEW.H?2:3; PU.forEach((p,i)=>{ if(i<pcap) L.push(p); });   // 높은 산 3개(간단·세로 화면은 2개) — 예전엔 «전부»면 보이는 산 모두
   }
   if(visBlockedNow(B)){ L.length=0; dots.length=0; if(!S.blkMsg){ S.blkMsg=1; status('🧱 바깥이 안 보이는 방향이에요 — 창밖을 비춰 보세요'); } } else S.blkMsg=0;   // v3.15 AI가 «실내·벽»이라 한 방향은 이름표를 치운다
-  S.labels=L; S.dots=S.simple?dots:[]; S.shown=new Set(L.map(l=>l.key));
+  S.labels=L; S.dots=dots.slice(0,S.simple?12:8); S.shown=new Set([...L.map(l=>l.key),...S.dots.map(d=>d.key)]);   // v3.17 «전부»에서도 이름표에 못 든 건물은 점으로(톡 하면 이름) · 점도 «떠 있던 것»으로 쳐 작게 보여도 후보에 남긴다
+  S.aiC=C.concat(DUP).slice(0,24).map(c=>({key:c.grp,name:c.name,x:c.x,y:c.y,sub:c.sub,vr:c.vr,vre:c.vre}));   // v3.17 AI 에 건넬 후보는 화면 표시 수와 따로(최대 20) — 이름표를 줄였더니 자동 맞춤 후보도 줄어 못 맞춘 일(모의 시험)
   if(!S.hinted&&L.some(l=>!l.peak)){ S.hinted=1; if(!S.hold&&!autoOn()) status('이름표가 건물과 어긋나 있으면 화면을 좌우로 끌어 맞추세요'); }   // v3.10 처음 한 번 알려 준다(자동 맞춤이 켜져 있으면 그쪽이 알린다)
   // v3.6 골목: 바로 옆 벽이 화면 대부분이면 «가려 있음»을 알린다(이름표 0개가 고장으로 보이지 않게)
   let near=0; for(const [k,n] of cnt) if(shapes.get(k).d<40) near+=n;
   const blocked=!L.some(l=>!l.peak)&&near>0.35*w*h, hint='가까운 건물에 가려 있어요 — 트인 쪽을 비춰 보세요';
   if(blocked&&S.msg!==hint) status(hint); else if(!blocked&&S.msg===hint) status(`눈높이 해발 ${Math.round(S.eye)} m`);
 }
+// v3.17 이름표 수는 화면 크기에 맞춘다 — 693×320 가로 8개, 320×650 세로 5개(예전엔 «전부» 14개에 산까지 18개가 겹쳤다). ⚙︎ 에서 정하면 그 수
+const scrCap=()=>Math.max(4,Math.floor((VIEW.W||innerWidth)/90)+Math.floor((VIEW.H||innerHeight)/250));
+const labelCap=()=>{ const n=S.maxLabels||scrCap(); return S.simple?Math.min(5,Math.max(3,n-1)):Math.max(1,n); };
+// v3.17 밤인지 — 카메라 화면 밝기(작게 줄인 그림의 가운데값; 11-24 밤 사진 0.14~0.16, 11-17 밤 창가 0.22, 낮 0.47~0.63)
+const lumC=document.createElement('canvas'); lumC.width=24; lumC.height=14; const lumG=lumC.getContext('2d',{willReadFrequently:true});
+function lumaTick(){ const v=$('cam'); if(!v.videoWidth||document.hidden) return;
+  try{ lumG.drawImage(v,0,0,24,14); const d=lumG.getImageData(0,0,24,14).data, L=[]; for(let i=0;i<d.length;i+=4) L.push((0.299*d[i]+0.587*d[i+1]+0.114*d[i+2])/255);
+    L.sort((a,b)=>a-b); S.luma=L[L.length>>1]; if(!S.night&&S.luma<0.24) S.night=true; else if(S.night&&S.luma>0.32) S.night=false; }catch(e){} }
 function drawDots(g){
   for(const l of S.dots){ g.fillStyle=l.peak?'rgba(255,214,10,.7)':'rgba(255,255,255,.7)'; g.beginPath(); g.arc(l.x,l.y,3.5,0,7); g.fill();
     g.strokeStyle='rgba(0,0,0,.5)'; g.lineWidth=1; g.stroke(); }
@@ -315,10 +326,10 @@ function drawLabels(g,L,scale=1,avoid=[]){
   const W=VIEW.W, H=VIEW.H, boxes=avoid.map(r=>[r[0],r[1],r[2],r[3],-1]), dots=[], lines=[], P=[];   // boxes = 이미 놓인 상자·단추(절대 안 겹침) · dots = 남의 점 · lines = 남의 선(되도록 안 겹침)
   L.forEach((l,i)=>dots.push([l.x-6*scale,l.y-6*scale,l.x+6*scale,l.y+6*scale,i]));
   const over=(Q,x0,y0,x1,y1,me,m=2)=>Q.some(q=>q[4]!==me&&!(x1+m<q[0]||x0-m>q[2]||y1+m<q[1]||y0-m>q[3]));   // m = 띄울 틈(px). 음수면 그만큼 겹쳐도 봐준다
-  const ups=[],downs=[]; for(let v=26;v<480;v+=18) ups.push(v); for(let v=26;v<420;v+=18) downs.push(-v);
+  const ups=[],downs=[], upMax=Math.max(80,0.45*H), dnMax=Math.max(44,0.22*H); for(let v=26;v<upMax;v+=18) ups.push(v); for(let v=26;v<dnMax;v+=18) downs.push(-v);   // v3.17 선이 화면 반을 넘게 늘어지지 않게 — 자리가 없으면 안 띄운다(11-24 세로 사진: 맨 아래 상자에서 하늘까지 선이 그어졌다)
   L.forEach((l,i)=>{
-    const f1=15*scale,f2=11*scale; g.font=`700 ${f1}px -apple-system,"Apple SD Gothic Neo",sans-serif`; const w1=g.measureText(l.name).width; g.font=`${f2}px -apple-system,sans-serif`; const w2=g.measureText(l.sub).width;
-    const bw=Math.max(w1,w2)+16*scale, bh=f1+f2+14*scale, s=Math.max(0,bw/2-14*scale);   // s = 옆으로 비킬 때 상자가 움직이는 거리(선이 상자 끝에서 14 px 안쪽에 닿는다)
+    const cmp=!!l.dim, f1=(cmp?13:15)*scale,f2=11*scale; g.font=`700 ${f1}px -apple-system,"Apple SD Gothic Neo",sans-serif`; const w1=g.measureText(l.name).width; g.font=`${f2}px -apple-system,sans-serif`; const w2=cmp?0:g.measureText(l.sub).width;   // v3.17 확인 전(흐린) 이름표는 이름 한 줄만 작게
+    const bw=Math.max(w1,w2)+(cmp?14:16)*scale, bh=cmp?f1+10*scale:f1+f2+14*scale, s=Math.max(0,bw/2-14*scale);   // s = 옆으로 비킬 때 상자가 움직이는 거리(선이 상자 끝에서 14 px 안쪽에 닿는다)
     let nl=1e9,nr=1e9; for(const o of L){ if(o===l||Math.abs(o.y-l.y)>140*scale) continue; const d=o.x-l.x; if(d>=0) nr=Math.min(nr,d); else nl=Math.min(nl,-d); }
     const near=bw*0.7, sides=nr<near&&nl>=near?[-1,0,1]:nl<near&&nr>=near?[1,0,-1]:[0,-1,1];   // 옆 이름표가 붙어 있는 쪽의 반대편으로 먼저 비킨다
     const yOf=lift=>lift>0?l.y-lift*scale-bh:l.y-lift*scale;      // lift>0 = 점 위로, lift<0 = 점 아래로(건물 꼭대기가 화면 위로 나가 위에 자리가 없을 때)
@@ -333,21 +344,22 @@ function drawLabels(g,L,scale=1,avoid=[]){
     if(prev){ pos=fit(prev[0],prev[1],0,-6); if(pos) ch=prev; }                         // v3.7 지난번 자리를 먼저 — 이름표가 튀지 않게(6 px 까지 겹쳐도 그대로 둔다)
     for(const [lv,list] of [[2,ups],[1,ups],[2,downs],[0,ups],[0,downs]]){ if(pos) break;  // 위쪽 깔끔한 자리 → 위쪽(선이 남의 상자 뒤로 지나도 됨) → 아래쪽 → 그래도 없으면 점을 덮더라도
       for(const lift of list){ for(const sg of sides){ pos=fit(lift,sg,lv); if(pos){ ch=[lift,sg]; break; } } if(pos) break; } }
-    if(!pos&&prev){ ch=prev; pos=[Math.max(2,Math.min(W-bw-2,l.x-bw/2+prev[1]*s)),Math.max(4,yOf(prev[0]))]; }   // 자리가 없어도 떠 있던 것은 숨기지 않는다(겹침 허용)
+    if(!pos&&prev&&!l.peak&&!l.dim){ ch=prev; pos=[Math.max(2,Math.min(W-bw-2,l.x-bw/2+prev[1]*s)),Math.max(4,yOf(prev[0]))]; }   // 자리가 없어도 떠 있던 것은 숨기지 않는다(겹침 허용)
     if(!pos) return; boxes.push([pos[0],pos[1],pos[0]+bw,pos[1]+bh,i]); lines.push([l.x-1,Math.min(l.y,pos[1]),l.x+1,Math.max(l.y,pos[1]+bh),i]); if(scale===1) S.lift.set(l.key,ch);
-    P.push({l,bx:pos[0],by:pos[1],bw,bh,f1,f2});
+    P.push({l,bx:pos[0],by:pos[1],bw,bh,f1,f2,cmp});
   });
   for(const {l,by,bh} of P){ g.globalAlpha=l.a==null?1:l.a;      // 선·점을 먼저 다 그리고
     g.strokeStyle='rgba(255,255,255,.85)'; g.lineWidth=2*scale; g.beginPath(); g.moveTo(l.x,l.y); g.lineTo(l.x,by+bh<l.y?by+bh:by); g.stroke();
     g.fillStyle=l.peak?'#ffd60a':'#fff'; g.beginPath(); g.arc(l.x,l.y,4*scale,0,7); g.fill(); }
-  for(const {l,bx,by,bw,bh,f1,f2} of P){ g.globalAlpha=l.a==null?1:l.a;   // 상자·글씨는 그 위에 — 남의 선이 글씨를 가로지르지 않는다
-    g.fillStyle='rgba(0,0,0,.6)'; g.beginPath(); g.roundRect(bx,by,bw,bh,9*scale); g.fill();
-    g.fillStyle=l.peak?'#ffd60a':'#fff'; g.font=`700 ${f1}px -apple-system,"Apple SD Gothic Neo",sans-serif`; g.fillText(l.name,bx+8*scale,by+5*scale);
-    g.fillStyle='#ddd'; g.font=`${f2}px -apple-system,sans-serif`; g.fillText(l.sub,bx+8*scale,by+9*scale+f1); }
+  for(const {l,bx,by,bw,bh,f1,f2,cmp} of P){ g.globalAlpha=l.a==null?1:l.a;   // 상자·글씨는 그 위에 — 남의 선이 글씨를 가로지르지 않는다
+    g.fillStyle='rgba(0,0,0,.6)'; g.beginPath(); g.roundRect(bx,by,bw,bh,(cmp?7:9)*scale); g.fill();
+    g.fillStyle=l.peak?'#ffd60a':'#fff'; g.font=`700 ${f1}px -apple-system,"Apple SD Gothic Neo",sans-serif`; g.fillText(l.name,bx+(cmp?7:8)*scale,by+5*scale);
+    if(!cmp){ g.fillStyle='#ddd'; g.font=`${f2}px -apple-system,sans-serif`; g.fillText(l.sub,bx+8*scale,by+9*scale+f1); } }
   g.globalAlpha=1;
 }
 // v3.7 화면 이름표 = 목표 위치로 부드럽게 따라가고(30%/프레임), 새로 뜨면 서서히 나타나고, 빠지면 서서히 사라진다
 const DISP=new Map();
+const tier=d=>d.a<0.5?3:d.dim?2:d.peak?1:0;   // v3.17 자리 잡는 순서 — 건물(확인·보통) → 산 → 확인 전 → 사라지는 중. 예전엔 산 이름표가 먼저 자리를 잡아 건물 이름표를 덮었다
 function frame(){
   try{ frame1(); }catch(e){ if(!S.frameErr){ S.frameErr=1; status('그리기 오류 — '+String(e.message||e).slice(0,60)); } }   // v3.7.5 한 번 틀려도 그리기를 멈추지 않는다
   requestAnimationFrame(frame);
@@ -358,12 +370,12 @@ function frame1(){
   const live=new Set();
   for(const l of S.labels){ live.add(l.key); let d=DISP.get(l.key);
     if(!d){ d={...l,a:0}; DISP.set(l.key,d); }
-    d.x+=(l.x-d.x)*0.3; d.y+=(l.y-d.y)*0.3; d.name=l.name; d.sub=l.sub; d.peak=l.peak;
-    const ta=l.dim?0.45:1; d.a=d.a<ta?Math.min(ta,d.a+0.12):Math.max(ta,d.a-0.06); }   // v3.14 확인 전 = 흐리게(0.45)
+    d.x+=(l.x-d.x)*0.3; d.y+=(l.y-d.y)*0.3; d.name=l.name; d.sub=l.sub; d.peak=l.peak; d.dim=l.dim;
+    const ta=l.dim?0.75:1; d.a=d.a<ta?Math.min(ta,d.a+0.12):Math.max(ta,d.a-0.06); }   // v3.14 확인 전 = 흐리게(0.45)
   for(const [k,d] of DISP) if(!live.has(k)){ d.a-=0.08; if(d.a<=0){ DISP.delete(k); S.lift&&S.lift.delete(k); } }
   const now=performance.now(); if(!S.avoid||now-S.avoidT>400){ S.avoidT=now;   // 위쪽 알림 줄과 아래 단추는 피해서 놓는다(0.4초마다 자리 확인)
     S.avoid=[$('status'),...document.querySelectorAll('#bar button:not([hidden])')].map(el=>el.getBoundingClientRect()).filter(r=>r.width).map(r=>[r.left-4,r.top-4,r.right+4,r.bottom+4]); }
-  drawLabels(g,[...DISP.values()].sort((a,b)=>b.a-a.a),1,S.avoid);
+  drawLabels(g,[...DISP.values()].sort((a,b)=>tier(a)-tier(b)),1,S.avoid);
 }
 
 /* ---------- 센서 ---------- */
@@ -384,7 +396,7 @@ function onOri(e){
   const ios=typeof e.webkitCompassHeading==='number';
   if(e.absolute) S.absSeen=true; else if(S.absSeen&&!ios) return;   // 안드로이드: 절대·상대 두 이벤트가 같이 온다 → 절대만 쓴다
   const now=performance.now(), gap=S.oriT?(now-S.oriT)/1000:0; S.oriT=now;
-  if(gap>2){ S.M=null; S.alphaOff=S.cmpOff=null; S.hold=false; S.badHold=false; S.goodT=0; S.ep=(S.ep||0)+1; S.backAt=Date.now(); S.awayMs=gap*1000; }   // 센서가 끊겼다 다시 오면(앱 전환 등) 기준이 바뀌었을 수 있다 → 나침반부터 다시
+  if(gap>2){ S.M=null; S.alphaOff=S.cmpOff=null; S.hold=false; S.badHold=false; S.goodT=0; S.ep=(S.ep||0)+1; S.backAt=Date.now(); S.awayMs=gap*1000; logAdj({k:'reset',why:'gap'}); offFresh(); }   // 센서가 끊겼다 다시 오면(앱 전환 등) 기준이 바뀌었을 수 있다 → 나침반부터 다시
   // v3.10 센서 평활은 «회전 행렬»에 건다 — 각도(α·β·γ)를 따로 평활하면 폰을 가로로 들고 지평선 위를 볼 때 β가 +180°↔−180°를 넘나들며
   //  그 사이 0.3초쯤 방향이 ±10°, 기울기가 십수 도 튄다(2026-11-15 모의 실험). 행렬은 그런 끊김이 없다. 세기는 예전과 같다(약 0.2초)
   const N=eulerM(e.alpha,e.beta,e.gamma), M=S.M;
@@ -400,35 +412,47 @@ function onOri(e){
     // v3.16 폰이 스스로 «나침반 오차 30° 넘음»이라 하면(11-23 아침 ±89°, 실제로 150° 틀림) 맞춘 뒤에는 나침반을 아예 안 따르고 자이로만 믿는다.
     //  나침반이 다시 믿을 만해지면 2초 뒤(값이 자리 잡은 뒤) 화면은 그대로 두고 기준만 옮겨 적는다 — 틀린 나침반에 맞춰 잰 보정값이 좋아진 나침반에 덧붙지 않게.
     //  (좋아지는 첫 순간에 옮겨 적으면 나침반 값이 아직 움직이는 중이라 덜 옮겨지고, 남은 차이 때문에 붙들기가 풀려 90° 넘게 틀어졌다 — 모의 시험)
-    const bad=cmpBad();
+    // v3.17 화면이 가로↔세로로 돌면 2.5초 동안은 나침반을 안 따른다 — 도는 동안 iOS 나침반 기준(기기 위쪽/카메라)과 화면 각도가 따로 바뀌어 수십 도 튀고,
+    //  그게 3초 넘으면 붙들기가 풀려 «가로에서 맞춘 보정값 + 세로 나침반»이 됐다(11-24 밤: 세로로 돌린 뒤 손으로 +23° 다시 맞춤).
+    //  끝나면 붙들기 중이면 화면은 그대로 두고 기준만 새 방향 나침반으로 옮겨 적고(rebase), 아니면 그 화면 방향에서 기억해 둔 보정값을 쓴다
+    const sa=scrAngle(); if(S.scrPrev!=null&&sa!==S.scrPrev){ S.rotT=now; logAdj({k:'rot',scr:sa}); } S.scrPrev=sa;
+    const rot=!!S.rotT&&now-S.rotT<2500, bad=cmpBad();
+    if(S.rotT&&!rot){ S.rotT=0; if(S.hold){ if(!bad&&!S.badHold) rebase('rot'); } else if(!S.away){ S.userOff=offGet(); $('hdg').value=S.userOff; $('hdgV').textContent=S.userOff.toFixed(1)+'°'; } }
     if(S.hold&&S.alphaOff!=null){ if(bad){ S.badHold=true; S.goodT=0; } else if(S.badHold){ S.goodT=S.goodT||now; if(now-S.goodT>2000){ S.badHold=false; S.goodT=0; rebase('good'); } } }
-    const frozen=S.hold&&(bad||S.badHold);   // 나침반을 안 따르는 동안
-    if(S.hold&&!frozen&&Math.abs(wrap(S.cmpOff-S.alphaOff))>40){ S.divT=S.divT||now; if(now-S.divT>3000){ S.hold=false; S.divT=0; } } else S.divT=0;   // 나침반과 40° 넘게 3초 벌어지면 자이로 기준이 바뀐 것 → 놓는다
-    const g=S.hold?(frozen?0:Math.min(0.05,gap/HOLD_TAU)):0.05;
+    const frozen=rot||S.hold&&(bad||S.badHold);   // 나침반을 안 따르는 동안
+    if(S.hold&&!frozen&&Math.abs(wrap(S.cmpOff-S.alphaOff))>40){ S.divT=S.divT||now; if(now-S.divT>3000){ S.hold=false; S.divT=0; logAdj({k:'release',v:+wrap(S.cmpOff-S.alphaOff).toFixed(1)}); } } else S.divT=0;   // 나침반과 40° 넘게 3초 벌어지면 자이로 기준이 바뀐 것 → 놓는다
+    const g=frozen?0:S.hold?Math.min(0.05,gap/HOLD_TAU):0.05;
     S.alphaOff = S.alphaOff==null?off:S.alphaOff+g*wrap(off-S.alphaOff);
   } else if(e.absolute){ S.alphaOff=0; }
 }
 // v3.10 방향을 맞춘 직후(끌기·🔍·🧭)에 부른다 — 보정값을 «지금 나침반 기준»으로 다시 적어 저장하고(장소와 함께), 붙들기를 켠다
-function logAdj(o){ (S.adj=S.adj||[]).push({t:Math.round(performance.now()/1000),...o}); if(S.adj.length>12) S.adj.shift(); }   // v3.13 누가(자동·AI·끌기·목록·막대) 얼마나 돌렸나 — 찰칵 진단 기록에 들어간다
+function logAdj(o){ (S.adj=S.adj||[]).push({t:Math.round(performance.now()/1000),...o}); if(S.adj.length>20) S.adj.shift(); }   // v3.13 누가(자동·AI·끌기·목록·막대) 얼마나 돌렸나 — 찰칵 진단 기록에 들어간다
 function calibrated(src){
   if(src!=='auto'&&typeof AUTO!=='undefined'){ AUTO.refine=false; AUTO.done=true; }   // 손으로(끌기·🔍·🧭) 맞추면 자동 맞춤은 거기서 끝 — 손이 이긴다
+  if(!src) S.dragT=Date.now();   // v3.17 손으로(끌기·목록·막대) 맞춘 때 — 30초 동안은 보임 확인이 방향을 건드리지 않는다
   if(S.cmpOff!=null&&S.alphaOff!=null){ S.userOff+=wrap(S.cmpOff-S.alphaOff); S.alphaOff=S.cmpOff; }   // 화면은 그대로, 숫자만 옮겨 적는다
   S.userOff=wrap(S.userOff); S.hold=S.cmpOff!=null; S.away=false;
-  localStorage.hdgOff=S.userOff; if(S.lat!=null) localStorage.hdgAt=S.lat.toFixed(5)+','+S.lon.toFixed(5);
+  offSave();
   $('hdg').value=S.userOff; $('hdgV').textContent=S.userOff.toFixed(1)+'°';
 }
 const cmpBad=()=>S.cmpAcc!=null&&!(S.cmpAcc>=0&&S.cmpAcc<30);   // v3.16 iOS 나침반이 스스로 매긴 오차가 30° 넘거나 «모름(−1)»
 function rebase(why){ // v3.16 화면 방향은 그대로, 보정값만 «지금 나침반 기준»으로 옮겨 적는다(calibrated 의 앞부분과 같다)
   if(S.cmpOff==null||S.alphaOff==null) return; const d=wrap(S.cmpOff-S.alphaOff); if(Math.abs(d)<0.5) return;
-  S.userOff=wrap(S.userOff+d); S.alphaOff=S.cmpOff; localStorage.hdgOff=S.userOff; if(S.lat!=null) localStorage.hdgAt=S.lat.toFixed(5)+','+S.lon.toFixed(5);
+  S.userOff=wrap(S.userOff+d); S.alphaOff=S.cmpOff; offSave();
   $('hdg').value=S.userOff; $('hdgV').textContent=S.userOff.toFixed(1)+'°'; logAdj({k:'rebase',why,v:+d.toFixed(1)});
 }
+// v3.17 보정값은 화면 방향(세로 0 · 가로 90·270)마다 따로 기억한다 — 11-24 밤 같은 자리에서 가로는 −10°, 세로는 +15° 로 나침반 오차가 24° 달랐다
+const offGet=()=>{ const v=localStorage.getItem('hdgOff'+scrAngle()); return +(v??localStorage.hdgOff??0); };
+function offFresh(){ S.scrPrev=null; S.rotT=0; if(!S.away){ S.userOff=offGet(); $('hdg').value=S.userOff; $('hdgV').textContent=S.userOff.toFixed(1)+'°'; } }   // v3.17 센서를 새로 잡을 때(앱 복귀·끊김) — 회전으로 치지 않고 지금 화면 방향의 보정값으로
+function offSave(){ const at=(localStorage.hdgAt||'').split(',').map(Number);
+  if(S.lat!=null&&!(at.length===2&&isFinite(at[0])&&isFinite(at[1])&&bd(at[0],at[1],S.lat,S.lon)[1]<=300)) for(const a of [0,90,180,270]) localStorage.removeItem('hdgOff'+a);   // 다른 곳에서 잰 화면 방향별 값은 버린다
+  localStorage.hdgOff=S.userOff; localStorage.setItem('hdgOff'+scrAngle(),S.userOff); if(S.lat!=null) localStorage.hdgAt=S.lat.toFixed(5)+','+S.lon.toFixed(5); }
 document.addEventListener('visibilitychange',()=>{ if(document.hidden){ S.hidAt=Date.now(); return; }
-  S.M=null; S.alphaOff=S.cmpOff=null; S.hold=false; S.badHold=false; S.goodT=0; S.oriT=0; S.ep=(S.ep||0)+1; S.backAt=Date.now(); S.awayMs=S.hidAt?Date.now()-S.hidAt:0; });   // 다른 앱에 갔다 오면 자이로 기준이 바뀔 수 있다 · v3.16 1.5초 뒤(새 센서 값으로) 방향 자동 맞춤을 다시 할지 정한다
+  S.M=null; S.alphaOff=S.cmpOff=null; S.hold=false; S.badHold=false; S.goodT=0; S.oriT=0; S.ep=(S.ep||0)+1; S.backAt=Date.now(); S.awayMs=S.hidAt?Date.now()-S.hidAt:0; logAdj({k:'reset',why:'back'}); offFresh(); });   // 다른 앱에 갔다 오면 자이로 기준이 바뀔 수 있다 · v3.16 1.5초 뒤(새 센서 값으로) 방향 자동 맞춤을 다시 할지 정한다
 function placeCheck(){ // v3.10 나침반 오차는 장소마다 다르다 → 보정한 곳에서 300 m 넘게 벗어나 있으면 보정을 쓰지 않고(0), 돌아오면 다시 쓴다
   const at=(localStorage.hdgAt||'').split(',').map(Number); if(at.length!==2||!isFinite(at[0])||!isFinite(at[1])||S.lat==null) return;
   const far=bd(at[0],at[1],S.lat,S.lon)[1]>300; if(far===!!S.away) return;
-  S.away=far; S.hold=false; S.userOff=far?0:+(localStorage.hdgOff||0); logAdj({k:far?'away':'back',off:+S.userOff.toFixed(1)}); $('hdg').value=S.userOff; $('hdgV').textContent=S.userOff.toFixed(1)+'°';
+  S.away=far; S.hold=false; S.userOff=far?0:offGet(); logAdj({k:far?'away':'back',off:+S.userOff.toFixed(1)}); $('hdg').value=S.userOff; $('hdgV').textContent=S.userOff.toFixed(1)+'°';
 }
 function err(msg){const e=$('err'); e.innerHTML=msg; e.hidden=false;}
 const INAPP=/KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\/|DaumApps|GSA\//i.test(navigator.userAgent);
@@ -452,7 +476,7 @@ async function start(){
     placeCheck(); visPlace();
     if(!S.loadedAt||bd(S.loadedAt[0],S.loadedAt[1],S.lat,S.lon)[1]>400) loadArea();
   },e=>status('위치 권한이 필요합니다'),{enableHighAccuracy:true,maximumAge:5000});
-  initKakao(); setInterval(compute,180); setInterval(autoTick,500); setInterval(visTick,500); frame(); if(localStorage.aiUrl) aiPing();   // v3.12 켤 때 암호·드라이브 저장 준비를 조용히 확인
+  initKakao(); setInterval(compute,180); setInterval(autoTick,500); setInterval(visTick,500); setInterval(lumaTick,2000); frame(); if(localStorage.aiUrl) aiPing();   // v3.12 켤 때 암호·드라이브 저장 준비를 조용히 확인
 }
 
 /* ---------- 찰칵 ---------- */
@@ -462,9 +486,11 @@ async function shot(){
   const c=document.createElement('canvas'); c.width=W*k; c.height=H*k; const g=c.getContext('2d');
   const s=Math.max(c.width/v.videoWidth,c.height/v.videoHeight), dw=v.videoWidth*s, dh=v.videoHeight*s;
   g.drawImage(v,(c.width-dw)/2,(c.height-dh)/2,dw,dh);
-  g.save(); g.scale(k,k); drawLabels(g,[...DISP.values()].filter(d=>d.a>0.05).sort((a,b)=>b.a-a.a)); g.restore();   // v3.15 화면에 보이는 그대로(흐린 이름표는 흐리게) — 예전엔 확인 전 이름표도 진하게 찍혔다
+  g.save(); g.scale(k,k); drawLabels(g,[...DISP.values()].filter(d=>d.a>0.05).sort((a,b)=>tier(a)-tier(b))); g.restore();   // v3.15 화면에 보이는 그대로(흐린 이름표는 흐리게) — 예전엔 확인 전 이름표도 진하게 찍혔다
   g.font=`600 ${14*k}px sans-serif`; g.fillStyle='rgba(255,255,255,.8)'; g.textAlign='right'; g.fillText('저게뭐야?',c.width-12*k,c.height-12*k);
-  g.font=`${10*k}px sans-serif`; g.textAlign='left'; g.fillStyle='rgba(255,255,255,.6)'; g.fillText(('v'+VER+' '+(S.stat||'')).slice(0,110),10*k,c.height-12*k);
+  { g.font=`${10*k}px sans-serif`; g.textAlign='left'; g.fillStyle='rgba(255,255,255,.6)'; const t=('v'+VER+' '+(S.stat||'')).slice(0,150), mw=c.width-100*k, ls=[]; let cur='';   // v3.17 세로 화면에서 «저게뭐야?»와 겹치지 않게 줄을 나눈다
+    for(const w of t.split(' ')){ const nx=cur?cur+' '+w:w; if(cur&&g.measureText(nx).width>mw){ ls.push(cur); cur=w; } else cur=nx; } if(cur) ls.push(cur);
+    const n=Math.min(3,ls.length); ls.slice(0,n).forEach((ln,i)=>g.fillText(ln,10*k,c.height-(12+(n-1-i)*13)*k)); }
   const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.9));
   const f=new File([blob],shotName(),{type:'image/jpeg'});
   if(driveOn()){ S.lastShot=f; saveDrive(blob,f.name,meta); return; }   // v3.12 드라이브 저장이 켜져 있으면 공유 창 없이 바로 올린다
@@ -526,9 +552,9 @@ $('settings').onclick=()=>{$('setPanel').hidden=false;$('calibPanel').hidden=tru
 $('setDone').onclick=()=>{$('setPanel').hidden=true;};
 $('floor2').onchange=e=>{S.floor=+e.target.value||1; S.eye=S.ground+(S.floor-1)*2.8+1.5;};
 $('showPeaks').onchange=e=>{S.showPeaks=e.target.checked;};
-$('maxLabels').value=S.maxLabels; $('maxV').textContent=S.maxLabels; $('maxLabels').oninput=e=>{S.maxLabels=+e.target.value;$('maxV').textContent=S.maxLabels;localStorage.maxLabels=S.maxLabels;};
+$('maxLabels').value=S.maxLabels; const maxV=()=>$('maxV').textContent=S.maxLabels?S.maxLabels:`자동(${scrCap()})`; maxV(); $('maxLabels').oninput=e=>{S.maxLabels=+e.target.value; maxV(); localStorage.maxLabels2=S.maxLabels;};   // v3.17 0 = 자동(화면 크기에 맞춤)
 function modeBtn(){ $('mode').textContent=S.simple?'간단':'전부'; }
-$('mode').onclick=()=>{ S.simple=!S.simple; localStorage.simple=S.simple?'1':'0'; modeBtn(); status(S.simple?'이름표 간단 — 점을 누르면 이름':`이름표 전부(최대 ${S.maxLabels}개)`); compute(); };
+$('mode').onclick=()=>{ S.simple=!S.simple; localStorage.simple=S.simple?'1':'0'; modeBtn(); status(S.simple?'이름표 간단 — 점을 누르면 이름':`이름표 전부(최대 ${labelCap()}개)`); compute(); };
 modeBtn();
 // 점 톡 → 4초간 그 이름표를 띄운다
 document.addEventListener('click',e=>{
@@ -598,7 +624,7 @@ async function aiAsk(onSec,limit,ring){
   const s=Math.max(c.width/v.videoWidth,c.height/v.videoHeight), dw=v.videoWidth*s, dh=v.videoHeight*s;
   g.drawImage(v,(c.width-dw)/2,(c.height-dh)/2,dw,dh);
   const B=camBasis()||{v:[0,1,0]}, snap={off0:S.userOff,aOff0:S.alphaOff,ep:S.ep,f:VIEW.f,h:headingOf(B.v),ring:!!ring};   // 사진 찍는 순간의 보정값·나침반·센서 번호·초점거리
-  const cands=[...S.labels.filter(l=>!l.peak),...S.dots].slice(0,20).map(l=>({key:l.key,name:l.name,x:Math.round(l.x*k),y:Math.round(l.y*k),sub:l.sub,vr:l.vr||0,vre:l.vre||0}));   // vr·vre 는 Worker 로 안 간다(후보 글에 안 넣음)
+  const seenK=new Set(), cands=[...S.labels.filter(l=>!l.peak),...S.dots,...(S.aiC||[])].filter(l=>!seenK.has(l.key)&&seenK.add(l.key)).slice(0,20).map(l=>({key:l.key,name:l.name,x:Math.round(l.x*k),y:Math.round(l.y*k),sub:l.sub,vr:l.vr||0,vre:l.vre||0}));   // vr·vre 는 Worker 로 안 간다(후보 글에 안 넣음)
   for(const l of wideCands(new Set(cands.map(x=>x.key)))) cands.push({key:l.key,name:l.name,x:Math.round(l.x*k),y:Math.round(l.y*k),sub:l.sub,out:true});
   // v3.16 사방 찾기 — 나침반이 크게 틀렸을 수 있으면 화면 쪽 후보도 위치 없이 이름만 보내고(틀린 계산 위치에 AI가 끌려가지 않게),
   //  사방의 높은 건물을 더한다. 실제 방위(az)는 앱만 쥐고 있다가 AI가 짚은 자리와 맞춰 본다
@@ -657,13 +683,14 @@ async function aiCheck(){
   view.onclick=()=>view.remove(); document.body.appendChild(view); status(`🔍 AI 확인 ${L.length}개`+(res.view==='blocked'?' · 바깥이 안 보여요':res.view==='dark'?' · 너무 어두워요':'')+(fix?` · ${fix}`:'')+(res.how?` · ${res.how.replace(/gemini-/g,'')}`:''));
 }
 $('ai').onclick=aiCheck;
-function aiFix(q,auto){
+function aiFix(q,auto,o={}){   // o: v3.17 보임 확인에서 부를 때 — tag 'vis', minIn(모여야 할 건물 수), minMove·maxMove(이만큼만 돌린다)
+  const tag=o.tag||(auto?'auto':'ai'), lg=o.tag==='vis'?()=>{}:logAdj;   // 보임 확인은 자주 돌아 «못 맞춤»은 기록하지 않는다
   S.fixWhy=''; if(S.ep!==q.ep||S.userOff!==q.off0) return null;   // v3.11 기다리는 사이 센서가 끊겼거나(자이로 기준이 바뀜) 손으로 맞췄다 → 손으로 맞춘 쪽을 따른다
   const {k,byKey,byName}=q, cx=q.W/2, ang=x=>Math.atan((x-cx)/q.f)/D2R, D=[];   // 사진 찍은 순간의 화면 폭·초점거리로 잰다(그사이 폰을 돌려 세웠어도)
   for(const r of q.res.labels||[]){ const cd=byKey.get(r.key)||byName.get(r.name); if(!cd||r.x==null||(r.conf??1)<(auto?0.7:0.6)) continue; const w=(cd.w||1)*(r.conf??1);
     if(cd.az!=null){ D.push({d:wrap(ang(r.x/k)-wrap(cd.az-q.h)),w}); continue; }   // v3.16 사방 후보: 실제 방위와 비교 — 몇 도가 틀렸든 잰다
     if(cd.x==null) continue; const d=ang(r.x/k)-ang(cd.x/k)+(cd.vr||0); if(Math.abs(d)<45) D.push({d,w}); }   // v3.15 지도 원래 자리 기준
-  S.fixWhy='none'; if(!D.length){ logAdj({k:auto?'auto':'ai',r:'none',ring:q.ring?1:0,how:q.res.how}); return null; }
+  S.fixWhy='none'; if(!D.length){ lg({k:tag,r:'none',ring:q.ring?1:0,how:q.res.how}); return null; }
   // v3.10 → v3.16 4° 안에 모인 무리 가운데 «무게»가 가장 큰 무리의 평균으로 맞춘다. 무게 = AI 확신도 × 높이(사방 후보: 100 m 마다 1, 최대 4 — 롯데월드타워처럼 잘못 볼 일이 없는 건물일수록 무겁다).
   //  원형으로 재서 −179°와 +179°도 한 무리. 작게(20° 안) 돌릴 때는 예전처럼 과반(60%)이 모여야, 크게 돌릴 때는 둘 이상이 모이고 무게가 다른 어느 무리의 1.5배는 돼야 한다
   //  (11-23 시험: 롯데·아크로가 −150° 로 맞는데, «서울숲» 이름이 붙은 아파트 둘을 AI가 엉뚱한 데서 짚어 2 대 2가 됐다)
@@ -673,9 +700,10 @@ function aiFix(q,auto){
   const avg=A=>{ const c=A[0].d; return wrap(c+A.reduce((a,e)=>a+e.w*wrap(e.d-c),0)/sw(A)); };
   let m=avg(In); for(let i=0;i<2;i++){ const n=near(D,m); if(!n.length) break; In=n; Wi=sw(n); m=avg(n); }   // 고른 무리의 가운데로 창(±4°)을 옮겨 다시 모은다 — 가장자리 건물 기준으로 모으면 평균이 한쪽으로 0.5°쯤 쏠렸다(모의 시험)
   const rest=D.filter(e=>!In.includes(e)); let W2=0; for(const e of rest) W2=Math.max(W2,sw(near(rest,e.d)));
-  const big=Math.abs(m)>=20, rec={k:auto?'auto':'ai',d:D.map(e=>+e.d.toFixed(1)),ring:q.ring?1:0,how:q.res.how};
-  if((auto||big)&&In.length<2){ S.fixWhy='few'; logAdj({...rec,r:'few'}); return auto?null:'🧭 크게 틀린 것 같은데 알아본 건물이 하나뿐이라 안 돌렸어요 — 화면을 끌어 맞추세요'; }   // 건물 하나만 보고는 크게 돌리지 않는다
-  if(big?Wi<1.5*W2:(D.length>=2&&In.length<Math.max(2,Math.ceil(D.length*0.6)))){ S.fixWhy='spread'; logAdj({...rec,r:'spread'}); return '🧭 자동 보정 안 함 — 건물마다 어긋남이 달라요'; }
+  const big=Math.abs(m)>=20, rec={k:tag,d:D.map(e=>+e.d.toFixed(1)),ring:q.ring?1:0,how:q.res.how};
+  if((auto||big)&&In.length<(o.minIn||2)){ S.fixWhy='few'; lg({...rec,r:'few'}); return auto?null:'🧭 크게 틀린 것 같은데 알아본 건물이 하나뿐이라 안 돌렸어요 — 화면을 끌어 맞추세요'; }   // 건물 하나만 보고는 크게 돌리지 않는다
+  if(big?Wi<1.5*W2:(D.length>=2&&In.length<Math.max(2,Math.ceil(D.length*0.6)))){ S.fixWhy='spread'; lg({...rec,r:'spread'}); return '🧭 자동 보정 안 함 — 건물마다 어긋남이 달라요'; }
+  if(o.minMove&&Math.abs(m)<o.minMove||o.maxMove&&Math.abs(m)>o.maxMove){ S.fixWhy='skip'; return null; }   // 보임 확인: 작은 흔들림·너무 큰 값은 그대로 둔다
   S.fixWhy='ok';
   S.userOff+=wrap((S.alphaOff??0)-(q.aOff0??0));   // v3.11 답을 기다리는 동안 나침반이 움직인 만큼은 되돌린다 — 사진을 찍은 순간을 기준으로 맞춘다
   if(big) VIS.m.clear();   // v3.16 크게 틀린 방향에서 배운 «보임»은 엉뚱한 건물을 짚었을 수 있다 → 버리고 다시 확인
@@ -721,18 +749,19 @@ function autoTick(){
 async function autoCal(h){
   S.aiBusy=true; AUTO.n++; AUTO.sent++; AUTO.last=Date.now(); AUTO.hdg=h; AUTO.turn=false; AUTO.wait=0;
   const off0=S.userOff, giveUp='🧭 방향 자동 맞춤을 못 했어요 — 화면을 좌우로 끌어 맞추세요'+cmpTip(), ring=AUTO.ring&&!AUTO.refine;
-  const busy=()=>{ AUTO.n--; AUTO.busyN++; AUTO.wait=5000*2**(AUTO.busyN-1);   // v3.15 붐빔은 횟수에 안 친다 — 5·10·20초 뒤 다시, 네 번째 붐빔이면 그만(11-17 저녁: Gemini 503 이 몇 분씩)
+  const busy=why=>{ logAdj({k:'busy',why:String(why||'').slice(0,90)}); AUTO.n--; AUTO.busyN++;   // v3.17 왜 바빴는지 진단 기록에(11-24 밤: 사방 찾기 한 장이 «바쁨»으로 끝났는데 까닭을 몰랐다)
+    AUTO.wait=5000*2**(AUTO.busyN-1);   // v3.15 붐빔은 횟수에 안 친다 — 5·10·20초 뒤 다시, 네 번째 붐빔이면 그만(11-17 저녁: Gemini 503 이 몇 분씩)
     if(AUTO.busyN>=4){ AUTO.done=true; AUTO.refine=false; status('🧭 AI가 계속 바빠서 방향 자동 맞춤을 못 했어요 — 화면을 좌우로 끌어 맞추세요'+cmpTip()); }
     else status(`🧭 방향 자동 맞춤: AI가 바빠요 — ${Math.round(AUTO.wait/1000)}초 뒤 다시 해 봅니다`); };
   const what=ring?(cmpBad()?`🧭 나침반이 불안정해요(±${Math.round(S.cmpAcc)}°) — AI가 사방의 높은 건물로 방향을 찾는 중…`:'🧭 AI가 사방의 높은 건물로 방향을 찾는 중…'):'🧭 방향을 자동으로 맞추는 중…';
   status(what); let a;
   try{ a=await aiAsk(s=>{ if(!S.hold&&!drag) status(`${what} ${s}초`); },50,ring); }   // Worker 가 한 번 더·예비 모델까지 가면 40초 남짓
   catch(e){ if(AUTO.refine){ AUTO.refine=false; AUTO.done=true; return; }   // 다시 확인이 안 되면 첫 결과를 그대로 둔다
-    if(/암호/.test(e.message)){ AUTO.done=true; status('🧭 방향 자동 맞춤 못 함 — '+e.message); } else busy(); return; }
+    if(/암호/.test(e.message)){ AUTO.done=true; status('🧭 방향 자동 맞춤 못 함 — '+e.message); } else busy(e.message); return; }
   finally{ S.aiBusy=false; AUTO.last=Date.now(); }
   const was=AUTO.refine, failed=!!a.res.error&&!(a.res.labels||[]).length, v=failed?null:visLearn(a);   // v3.14 보임/안 보임도 같이 배운다
   if((S.hold&&!was)||drag||S.userOff!==off0){ AUTO.done=true; AUTO.refine=false; return; }   // 기다리는 사이 손으로 맞췄다 → 그쪽을 따른다
-  if(failed){ if(was){ AUTO.refine=false; AUTO.done=true; return; } busy(); return; }   // Worker 가 «Gemini 붐빔·너무 늦음»을 알려 왔다
+  if(failed){ if(was){ AUTO.refine=false; AUTO.done=true; return; } busy(a.res.error||a.res.how); return; }   // Worker 가 «Gemini 붐빔·너무 늦음»을 알려 왔다
   if(v&&(v.blocked||v.dark)){ AUTO.n--; AUTO.turn=true; AUTO.wait=3000; if(was){ AUTO.refine=false; AUTO.done=true; return; }   // v3.15 실내·벽이거나 너무 어두우면 횟수에 안 치고 다른 쪽을 볼 때 다시
     status(v.blocked?'🧭 바깥이 안 보여요 — 창밖이나 트인 쪽을 비추면 방향을 맞춥니다':'🧭 어두워서 AI가 건물을 못 알아봐요 — 흐린 이름표는 확인 전이에요'); return; }
   S.lastFix=null; const fix=aiFix(a,true), m=S.lastFix;
@@ -805,6 +834,14 @@ async function visCheck(h){
   VIS.fail=0; const v=visLearn(a);
   if(v.blocked){ VIS.blind=0; VIS.wait=5000; return; }                     // 알림은 compute 가 띄운다(🧱)
   if(v.dark){ VIS.blind=1; VIS.wait=30000; status('🌙 어두워서 AI가 건물을 못 알아봐요 — 흐린 이름표는 확인 전이에요'); return; }
+  const fx=visFix(a);
   VIS.blind=v.seen+v.hidden?0:1; VIS.wait=VIS.blind?20000:5000;
-  status(v.seen+v.hidden?`👀 AI 확인 — 보임 ${v.seen} · 안 보임 ${v.hidden}`:'👀 AI가 건물을 못 알아봤어요 — 트인 쪽을 비춰 보세요');
+  status((v.seen+v.hidden?`👀 AI 확인 — 보임 ${v.seen} · 안 보임 ${v.hidden}`:'👀 AI가 건물을 못 알아봤어요 — 트인 쪽을 비춰 보세요')+(fx?` · 🧭 방향 ${fmtD(-S.lastFix)} 맞춤`:''));
+}
+// v3.17 보임 확인 답으로도 방향을 고친다 — 켤 때 맞춤이 실패했거나(Gemini 붐빔 → 가벼운 모델), 폰을 돌리거나 시간이 지나 어긋나도 저절로(11-24 밤: 손으로 여섯 번 끌어 맞춤).
+//  손으로 막 맞췄으면 30초는 손을 믿는다 · 1.5° 넘게 어긋나야 · 가벼운 모델(Lite) 답은 셋 이상이 같은 만큼 어긋나야 · 20° 넘게는 안 돌린다(크게 틀린 건 켤 때 맞춤·사방 찾기 몫)
+function visFix(a){
+  if(!autoOn()||Date.now()-(S.dragT||0)<30000) return null;
+  const lite=/lite[^→]*\sOK\s/.test(a.res.how||'');
+  S.lastFix=null; const msg=aiFix(a,true,{tag:'vis',minIn:lite?3:2,minMove:1.5,maxMove:20}); return S.lastFix?msg:null;
 }
