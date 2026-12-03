@@ -1,7 +1,7 @@
 'use strict';
-/* 저게뭐야? v3.17 — 실시간 카메라에 보이는 건물·산 이름표
+/* 저게뭐야? v3.18 — 실시간 카메라에 보이는 건물·산 이름표
    데이터: OpenStreetMap(수도권은 정적 타일 data/, 밖은 Overpass) · 국토교통부 GIS건물통합정보(서울 층수·높이, v3.8) · AWS terrain tiles · 카카오 지도 SDK(건물명) */
-const VER='3.17';
+const VER='3.18';
 const KAKAO_JS='a4bfdb25e1f0c9bf07c07032b4457773';
 const DECL=-8.8;               // 서울 자편각(°, 서쪽) — iOS 나침반은 자북 기준
 const $=id=>document.getElementById(id);
@@ -250,7 +250,7 @@ function compute(){
   const C=[...cand.values()].map(c=>{
     const ok=c.vv&&c.vv.s==='seen';
     c.vr=0; c.vre=0;   // 지도 자리에서 옮긴 각도(°) — AI에 다시 물을 때 «지도 원래 자리» 기준으로 재려고 기억한다
-    if(ok){ const f=VIEW.f, hy=VIEW.H/2, r=visR(c.vv); c.vr=r; c.vre=c.vv.re; c.x=cx+f*Math.tan(Math.atan((c.x-cx)/f)+r*D2R); c.y=hy-f*Math.tan(Math.atan((hy-c.y)/f)+c.vv.re*D2R); }   // AI가 본 자리로(지도와 어긋난 만큼 — 방향 오차·GPS 오차·높이 자료 오차)
+    if(ok){ const f=VIEW.f, hy=VIEW.H/2, r=visR(c.vv); c.vr=r; c.vre=c.vv.re; c.x=cx+f*Math.tan(Math.max(-1.5,Math.min(1.5,Math.atan((c.x-cx)/f)+r*D2R))); c.y=hy-f*Math.tan(Math.atan((hy-c.y)/f)+c.vv.re*D2R); }   // AI가 본 자리로(지도와 어긋난 만큼 — 방향 오차·GPS 오차·높이 자료 오차)
     const center=1+1.5*Math.max(0,1-Math.abs(c.x-cx)/cx);
     c.score=Math.log2(1+c.area)*(1+c.h/40)*(c.d<300?0.3:1)*center*(S.shown.has(c.grp)?1.3:1)*(ok?1.5:1);   // 1.3 = 깜빡임 방지 · 1.5 = AI가 확인한 건물 먼저
     c.name=c.grp;   // v3.7.2 동 번호는 빼고 단지 이름만(«101동»은 눈으로 보면 된다)
@@ -269,7 +269,7 @@ function compute(){
   const now=Date.now(); S.stick=S.stick||new Map();
   const byKey=new Map(C.map(c=>[c.grp,c])), chosen=[], grace=[];
   for(const [k,st] of S.stick){ const c=byKey.get(k);
-    if(c){ st.seen=now; st.lab={x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:k,dim:c.dim,vr:c.vr,vre:c.vre}; chosen.push(c); }
+    if(c){ st.seen=now; st.lab={x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:k,dim:c.dim,vr:c.vr,vre:c.vre,dist:c.d}; chosen.push(c); }
     else if(now-st.seen<800) grace.push(st.lab); else S.stick.delete(k); }
   chosen.sort((a,b)=>b.score-a.score); chosen.splice(Math.max(0,cap-grace.length));
   { let k=0; for(let i=0;i<chosen.length;i++) if(chosen[i].dim&&++k>dimCap){ S.stick.delete(chosen[i].grp); chosen.splice(i--,1); } }
@@ -278,10 +278,10 @@ function compute(){
     if(chosen.length+grace.length<cap||(popOn&&S.pop.key===c.grp)){ chosen.push(c); continue; }
     let wi=-1,ws=1e9; chosen.forEach((x,i)=>{const st=S.stick.get(x.grp); if(st&&now-st.t0>2000&&x.score<ws){ws=x.score;wi=i;}});
     if(wi>=0&&c.score>2*ws){ S.stick.delete(chosen[wi].grp); chosen[wi]=c; } }
-  for(const c of chosen) if(!S.stick.has(c.grp)) S.stick.set(c.grp,{t0:now,seen:now,lab:{x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp,dim:c.dim,vr:c.vr,vre:c.vre}});   // v3.10 lab 을 비워 두면 바로 다음 계산에서 빠질 때 null 이 이름표 목록에 섞여 계산이 멈췄다
-  const L=chosen.map(c=>({x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp,dim:c.dim,vr:c.vr,vre:c.vre})).concat(grace.filter(Boolean)), dots=[];
+  for(const c of chosen) if(!S.stick.has(c.grp)) S.stick.set(c.grp,{t0:now,seen:now,lab:{x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp,dim:c.dim,vr:c.vr,vre:c.vre,dist:c.d}});   // v3.10 lab 을 비워 두면 바로 다음 계산에서 빠질 때 null 이 이름표 목록에 섞여 계산이 멈췄다
+  const L=chosen.map(c=>({x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp,dim:c.dim,vr:c.vr,vre:c.vre,dist:c.d})).concat(grace.filter(Boolean)), dots=[];
   for(const c of DUP){ if(popOn&&S.pop.key===c.grp&&!L.some(l=>l.key===c.grp)) L.push({x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp}); }   // 겹쳐서 점이 된 것도 톡 하면 이름이 뜬다
-  for(const c of C.concat(DUP)){ if(dots.length>=12) break; if(!L.some(l=>l.key===c.grp)) dots.push({x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp,vr:c.vr,vre:c.vre}); }   // 점도 다음 12개까지만
+  for(const c of C.concat(DUP)){ if(dots.length>=12) break; if(!L.some(l=>l.key===c.grp)) dots.push({x:c.x,y:c.y,name:c.name,sub:c.sub,peak:false,key:c.grp,vr:c.vr,vre:c.vre,dist:c.d}); }   // 점도 다음 12개까지만
   if(S.showPeaks&&!S.night){ const P=[], seen=new Set();   // v3.17 밤에는 산이 안 보인다 → 산 이름표를 뺀다(11-24 밤: 안 보이는 산 5~6개가 화면을 덮었다)
     for(const p of S.peaks){
       const q=project(B,p.az,elev(p.top-S.eye,p.d)); if(!q) continue; const [x,y]=q; if(x<0||x>VIEW.W||y<0||y>VIEW.H) continue;
@@ -298,7 +298,7 @@ function compute(){
   }
   if(visBlockedNow(B)){ L.length=0; dots.length=0; if(!S.blkMsg){ S.blkMsg=1; status('🧱 바깥이 안 보이는 방향이에요 — 창밖을 비춰 보세요'); } } else S.blkMsg=0;   // v3.15 AI가 «실내·벽»이라 한 방향은 이름표를 치운다
   S.labels=L; S.dots=dots.slice(0,S.simple?12:8); S.shown=new Set([...L.map(l=>l.key),...S.dots.map(d=>d.key)]);   // v3.17 «전부»에서도 이름표에 못 든 건물은 점으로(톡 하면 이름) · 점도 «떠 있던 것»으로 쳐 작게 보여도 후보에 남긴다
-  S.aiC=C.concat(DUP).slice(0,24).map(c=>({key:c.grp,name:c.name,x:c.x,y:c.y,sub:c.sub,vr:c.vr,vre:c.vre}));   // v3.17 AI 에 건넬 후보는 화면 표시 수와 따로(최대 20) — 이름표를 줄였더니 자동 맞춤 후보도 줄어 못 맞춘 일(모의 시험)
+  S.aiC=C.concat(DUP).slice(0,24).map(c=>({key:c.grp,name:c.name,x:c.x,y:c.y,sub:c.sub,vr:c.vr,vre:c.vre,dist:c.d}));   // v3.17 AI 에 건넬 후보는 화면 표시 수와 따로(최대 20) — 이름표를 줄였더니 자동 맞춤 후보도 줄어 못 맞춘 일(모의 시험)
   if(!S.hinted&&L.some(l=>!l.peak)){ S.hinted=1; if(!S.hold&&!autoOn()) status('이름표가 건물과 어긋나 있으면 화면을 좌우로 끌어 맞추세요'); }   // v3.10 처음 한 번 알려 준다(자동 맞춤이 켜져 있으면 그쪽이 알린다)
   // v3.6 골목: 바로 옆 벽이 화면 대부분이면 «가려 있음»을 알린다(이름표 0개가 고장으로 보이지 않게)
   let near=0; for(const [k,n] of cnt) if(shapes.get(k).d<40) near+=n;
@@ -580,7 +580,7 @@ addEventListener('pointermove',e=>{
   if(!drag||!e.isPrimary) return;
   if(!drag.on){ const dx=Math.abs(e.clientX-drag.x0), dy=Math.abs(e.clientY-drag.y0);
     if(dy>30&&dy>dx){ drag=null; return; }          // 위아래로 쓸면 끌기가 아니다
-    if(dx<12||dx<1.5*dy) return; drag.on=true; }                    // 여기까지 온 12 px 도 버리지 않는다(이름표가 손가락에 붙어 온다)
+    if(dx<12||dx<1.5*dy) return; drag.on=true; visUnpin(); }                    // 여기까지 온 12 px 도 버리지 않는다(이름표가 손가락에 붙어 온다)
   const cx=VIEW.W/2, a=x=>Math.atan((x-cx)/VIEW.f)/D2R, d=a(e.clientX)-a(drag.x); drag.x=e.clientX; if(!d) return;
   S.userOff-=d; turnLabels(d); status(`🧭 끌어서 맞추는 중 ${fmtD(wrap(S.userOff-drag.from))}`);   // 오른쪽으로 끌면 이름표가 오른쪽으로 = 방향값은 줄어든다
 });
@@ -624,11 +624,11 @@ async function aiAsk(onSec,limit,ring){
   const s=Math.max(c.width/v.videoWidth,c.height/v.videoHeight), dw=v.videoWidth*s, dh=v.videoHeight*s;
   g.drawImage(v,(c.width-dw)/2,(c.height-dh)/2,dw,dh);
   const B=camBasis()||{v:[0,1,0]}, snap={off0:S.userOff,aOff0:S.alphaOff,ep:S.ep,f:VIEW.f,h:headingOf(B.v),ring:!!ring};   // 사진 찍는 순간의 보정값·나침반·센서 번호·초점거리
-  const seenK=new Set(), cands=[...S.labels.filter(l=>!l.peak),...S.dots,...(S.aiC||[])].filter(l=>!seenK.has(l.key)&&seenK.add(l.key)).slice(0,20).map(l=>({key:l.key,name:l.name,x:Math.round(l.x*k),y:Math.round(l.y*k),sub:l.sub,vr:l.vr||0,vre:l.vre||0}));   // vr·vre 는 Worker 로 안 간다(후보 글에 안 넣음)
-  for(const l of wideCands(new Set(cands.map(x=>x.key)))) cands.push({key:l.key,name:l.name,x:Math.round(l.x*k),y:Math.round(l.y*k),sub:l.sub,out:true});
+  const seenK=new Set(), cands=[...S.labels.filter(l=>!l.peak),...S.dots,...(S.aiC||[])].filter(l=>!seenK.has(l.key)&&seenK.add(l.key)).slice(0,20).map(l=>({key:l.key,name:l.name,x:Math.round(l.x*k),y:Math.round(l.y*k),sub:l.sub,vr:l.vr||0,vre:l.vre||0,dist:l.dist}));   // vr·vre 는 Worker 로 안 간다(후보 글에 안 넣음)
+  for(const l of wideCands(new Set(cands.map(x=>x.key)))) cands.push({key:l.key,name:l.name,x:Math.round(l.x*k),y:Math.round(l.y*k),sub:l.sub,dist:l.dist,out:true});
   // v3.16 사방 찾기 — 나침반이 크게 틀렸을 수 있으면 화면 쪽 후보도 위치 없이 이름만 보내고(틀린 계산 위치에 AI가 끌려가지 않게),
   //  사방의 높은 건물을 더한다. 실제 방위(az)는 앱만 쥐고 있다가 AI가 짚은 자리와 맞춰 본다
-  if(ring){ for(const x of cands) x.out=true; const have=new Set(cands.map(x=>x.key)); for(const l of ringCands()) if(!have.has(l.key)) cands.push({key:l.key,name:l.name,sub:l.sub,az:l.az,w:l.w,out:true}); }
+  if(ring){ for(const x of cands) x.out=true; const have=new Set(cands.map(x=>x.key)); for(const l of ringCands()) if(!have.has(l.key)) cands.push({key:l.key,name:l.name,sub:l.sub,az:l.az,w:l.w,dist:l.dist,out:true}); }
   const body={image:c.toDataURL('image/jpeg',0.85),w:c.width,h:c.height,heading:Math.round(headingOf(B.v)),
     pitch:Math.round(Math.asin(Math.max(-1,Math.min(1,B.v[2])))/D2R),fov:S.fov,lat:S.lat,lon:S.lon,
     candidates:cands.map(x=>x.out?{key:x.key,name:x.name,sub:x.sub}:x)};   // 화면 밖 후보는 위치 없이 이름만 — «계산상 사진 밖» 숫자를 주면 AI가 찾아보지도 않는다
@@ -646,7 +646,7 @@ function wideCands(have){ // v3.11 화면 바로 밖(좌우 30°)의 높은 건�
     const top=elev(b.ground+b.h-S.eye,b.d); if(top<0.3) continue;                 // 꼭대기가 지평선 위로 솟아야 눈에 띈다
     const p=project(B,b.az,top); if(!p||(p[0]>=0&&p[0]<=W)) continue;
     const name=labelOf(b); if(!name) continue; const grp=name.replace(/\s*(\d+|[A-Z])동?$/,'')||name; if(have.has(grp)) continue;
-    have.add(grp); const lv=parseInt(b.t['building:levels']); out.push({key:grp,name:grp,x:p[0],y:p[1]+6,sub:`${(b.d/1000).toFixed(1)} km`+(lv?` · ${lv}층`:''),top}); }
+    have.add(grp); const lv=parseInt(b.t['building:levels']); out.push({key:grp,name:grp,x:p[0],y:p[1]+6,dist:b.d,sub:`${(b.d/1000).toFixed(1)} km`+(lv?` · ${lv}층`:''),top}); }
   return out.sort((a,b)=>b.top-a.top).slice(0,6);
 }
 // v3.16 사방의 높은 건물 — 나침반이 크게(수십~180°) 틀리면 화면 쪽 후보에는 정작 보이는 건물이 없다(11-23 아침: 150° 틀려 등 뒤 빌라 이름이 떴다).
@@ -656,7 +656,7 @@ function ringCands(){
   E.sort((a,b)=>b[0]-a[0]); const best=new Map(); let ask=0;
   for(const [sc,b] of E){ const n=(b.t.name||'').trim(); if((!n||BAD.test(n))&&!S.names.has(b.id)&&++ask>40) continue;
     const name=labelOf(b); if(!name) continue; const grp=name.replace(/\s*(\d+|[A-Z])동?$/,'').trim(); if(grp.length<2||best.has(grp)) continue;   // 점수 순이라 처음 것이 그 단지의 대표 · «D동»처럼 동 번호뿐인 이름은 뺀다
-    const lv=parseInt(b.t['building:levels']); best.set(grp,{key:grp,name:grp,az:b.az,sc,w:Math.min(4,Math.max(1,b.h/100)),sub:`${(b.d/1000).toFixed(1)} km`+(lv?` · ${lv}층`:'')}); }
+    const lv=parseInt(b.t['building:levels']); best.set(grp,{key:grp,name:grp,az:b.az,sc,w:Math.min(4,Math.max(1,b.h/100)),dist:b.d,sub:`${(b.d/1000).toFixed(1)} km`+(lv?` · ${lv}층`:'')}); }
   const per=new Map(), out=[];
   for(const c of best.values()){ const s=Math.floor(c.az/30)%12, n=per.get(s)||0; if(n>=2) continue; per.set(s,n+1); out.push(c); if(out.length>=20) break; }
   return out;
@@ -687,7 +687,9 @@ function aiFix(q,auto,o={}){   // o: v3.17 보임 확인에서 부를 때 — ta
   const tag=o.tag||(auto?'auto':'ai'), lg=o.tag==='vis'?()=>{}:logAdj;   // 보임 확인은 자주 돌아 «못 맞춤»은 기록하지 않는다
   S.fixWhy=''; if(S.ep!==q.ep||S.userOff!==q.off0) return null;   // v3.11 기다리는 사이 센서가 끊겼거나(자이로 기준이 바뀜) 손으로 맞췄다 → 손으로 맞춘 쪽을 따른다
   const {k,byKey,byName}=q, cx=q.W/2, ang=x=>Math.atan((x-cx)/q.f)/D2R, D=[];   // 사진 찍은 순간의 화면 폭·초점거리로 잰다(그사이 폰을 돌려 세웠어도)
-  for(const r of q.res.labels||[]){ const cd=byKey.get(r.key)||byName.get(r.name); if(!cd||r.x==null||(r.conf??1)<(auto?0.7:0.6)) continue; const w=(cd.w||1)*(r.conf??1);
+  for(const r of q.res.labels||[]){ const cd=byKey.get(r.key)||byName.get(r.name); if(!cd||r.x==null||(r.conf??1)<(auto?0.7:0.6)) continue;
+    if(cd.dist!=null&&cd.dist<120) continue;   // v3.18 120 m 안 건물은 방향을 재는 데 안 쓴다 — GPS 10 m 오차만으로도 5° 넘게, 단지면 어느 동을 짚었느냐에 따라 수십 도(12-03 집: 0.1 km 대림아파트가 15° 어긋나 보였다)
+    const w=(cd.w||1)*(r.conf??1)*(cd.dist!=null?Math.min(1,cd.dist/300):1);   // 가까울수록 가볍게
     if(cd.az!=null){ D.push({d:wrap(ang(r.x/k)-wrap(cd.az-q.h)),w}); continue; }   // v3.16 사방 후보: 실제 방위와 비교 — 몇 도가 틀렸든 잰다
     if(cd.x==null) continue; const d=ang(r.x/k)-ang(cd.x/k)+(cd.vr||0); if(Math.abs(d)<45) D.push({d,w}); }   // v3.15 지도 원래 자리 기준
   S.fixWhy='none'; if(!D.length){ lg({k:tag,r:'none',ring:q.ring?1:0,how:q.res.how}); return null; }
@@ -701,7 +703,7 @@ function aiFix(q,auto,o={}){   // o: v3.17 보임 확인에서 부를 때 — ta
   let m=avg(In); for(let i=0;i<2;i++){ const n=near(D,m); if(!n.length) break; In=n; Wi=sw(n); m=avg(n); }   // 고른 무리의 가운데로 창(±4°)을 옮겨 다시 모은다 — 가장자리 건물 기준으로 모으면 평균이 한쪽으로 0.5°쯤 쏠렸다(모의 시험)
   const rest=D.filter(e=>!In.includes(e)); let W2=0; for(const e of rest) W2=Math.max(W2,sw(near(rest,e.d)));
   const big=Math.abs(m)>=20, rec={k:tag,d:D.map(e=>+e.d.toFixed(1)),ring:q.ring?1:0,how:q.res.how};
-  if((auto||big)&&In.length<(o.minIn||2)){ S.fixWhy='few'; lg({...rec,r:'few'}); return auto?null:'🧭 크게 틀린 것 같은데 알아본 건물이 하나뿐이라 안 돌렸어요 — 화면을 끌어 맞추세요'; }   // 건물 하나만 보고는 크게 돌리지 않는다
+  if((auto||big)&&In.length<Math.max(o.minIn||2,big?(o.bigMinIn||2):0)){ S.fixWhy='few'; lg({...rec,r:'few'}); return auto?null:'🧭 크게 틀린 것 같은데 알아본 건물이 하나뿐이라 안 돌렸어요 — 화면을 끌어 맞추세요'; }   // 건물 하나만 보고는 크게 돌리지 않는다
   if(big?Wi<1.5*W2:(D.length>=2&&In.length<Math.max(2,Math.ceil(D.length*0.6)))){ S.fixWhy='spread'; lg({...rec,r:'spread'}); return '🧭 자동 보정 안 함 — 건물마다 어긋남이 달라요'; }
   if(o.minMove&&Math.abs(m)<o.minMove||o.maxMove&&Math.abs(m)>o.maxMove){ S.fixWhy='skip'; return null; }   // 보임 확인: 작은 흔들림·너무 큰 값은 그대로 둔다
   S.fixWhy='ok';
@@ -742,7 +744,7 @@ function autoTick(){
   if(!AUTO.sent&&!AUTO.refine&&(cmpBad()||Math.abs(S.userOff)>=20)) AUTO.ring=true;   // v3.16 폰이 «나침반 불안정»이라 하거나 크게 보정해 둔 상태면 처음부터 사방에서 찾는다
   if(AUTO.ring){ if(visBlockedNow(B)) return; if(!AUTO.warm){ AUTO.warm=now; ringCands(); return; } }   // 사방 후보의 이름(카카오)을 먼저 물어 둔다
   else if(S.labels.filter(l=>!l.peak).length+S.dots.length<2) return;   // 건물 후보가 둘은 있어야 한다(«실내·벽» 방향은 이름표가 치워져 묻지 않는다)
-  AUTO.t0=AUTO.t0||now; if((kq.length||kBusy)&&now-Math.max(AUTO.t0,AUTO.warm)<6000) return;  // 건물 이름(카카오)을 받는 중이면 6초까지 기다린다
+  AUTO.t0=AUTO.t0||now; if((kq.length||kBusy)&&now-Math.max(AUTO.t0,AUTO.warm)<(AUTO.ring?3000:6000)) return;  // 건물 이름(카카오)을 받는 중이면 6초까지 기다린다
   if(AUTO.sent){ const gap=now-AUTO.last; if(gap<AUTO.wait) return; if(AUTO.turn&&Math.abs(wrap(h-AUTO.hdg))<15&&gap<60000) return; }   // 바깥이 안 보였거나 못 알아봤으면 다른 쪽을 볼 때(또는 1분 뒤)
   autoCal(h);
 }
@@ -799,17 +801,22 @@ function visLearn(q){ // AI 답 → 후보마다 보임/안 보임, 보이면 �
   if(!labs.length) return {seen:0,hidden:0};                              // 아무것도 못 찾았으면(어둡거나 흔들림) 판정하지 않는다
   const got=new Map(); for(const r of labs){ const cd=q.byKey.get(r.key)||q.byName.get(r.name); if(!cd||r.x==null||cd.x==null||(r.conf??1)<0.6) continue; got.set(cd.key,{cd,r}); }
   const dOf=(cd,r)=>angX(r.x)-angX(cd.x)+(cd.vr||0);   // v3.15 지도 원래 자리 기준(이미 옮긴 이름표는 옮긴 만큼 더한다)
-  const D=[...got.values()].map(({cd,r})=>dOf(cd,r)).sort((a,b)=>a-b), med=D.length?D[D.length>>1]:0;
+  // v3.18 ✓ 자리(건물마다 지도와 어긋난 만큼)는 방향이 맞을 때만 배운다 — 방향이 틀린 채 배우면 AI가 엉뚱하게 짚은 것까지 그 자리에 ✓ 로 박혔다
+  //  (12-03 집: 트리마제 ✓ 가 갤러리아 포레 위에 / 11-26 광화문: 12~74° 어긋난 ✓). 방향 오차 = 300 m 넘는 건물들의 가운데값(없으면 전부)이 4° 안일 때만,
+  //  건물마다 허용: 500 m 넘으면 3° · 150 m 넘으면 6° · 더 가까우면 12°(큰 단지는 어느 동을 짚었느냐에 따라 다르다). 방향이 틀렸으면 aiFix·visFix 가 먼저 고치고 다음 확인 때 배운다
+  const all=[...got.values()].map(({cd,r})=>({cd,d:dOf(cd,r)})), farD=all.filter(e=>e.cd.dist==null||e.cd.dist>=300).map(e=>e.d).sort((a,b)=>a-b), allD=all.map(e=>e.d).sort((a,b)=>a-b);
+  const DD=farD.length?farD:allD, med=DD.length?DD[DD.length>>1]:0, ok=Math.abs(med)<=4, tol=cd=>cd.dist==null?4:cd.dist>=500?3:cd.dist>=150?6:12;
   const canHide=got.size>=2&&Math.abs(med)<3, w=q.W*k; let seen=0,hidden=0;
   const F=wrap((q.off0||0)-(q.aOff0??0));
   for(const cd of q.cands){ const g=got.get(cd.key), o=VIS.m.get(cd.key);
-    if(g){ const d=dOf(cd,g.r); if(Math.abs(d-med)>6||(got.size<2&&Math.abs(d)>10)) continue;   // 혼자 크게 다르면 엉뚱한 건물을 짚은 것 — 판정 보류(v3.16 하나만 짚었는데 10° 넘게 어긋나도: 11-23 나침반 150° 틀린 사진에서 49°)
+    if(g){ const d=dOf(cd,g.r); if(!ok||Math.abs(d-med)>tol(cd)) continue;   // 방향이 틀렸거나, 혼자 크게 다르면(엉뚱한 건물을 짚은 것) 판정 보류
       const re=g.r.y==null?0:Math.max(-4,Math.min(4,angY(g.r.y)-angY(cd.y-6*k)+(cd.vre||0)));
       VIS.m.set(cd.key,{s:'seen',d,F,ep:q.ep,re,t:Date.now()}); seen++; }
     else if(canHide&&!cd.out&&cd.x>0.08*w&&cd.x<0.92*w&&!(o&&o.s==='seen')){ VIS.m.set(cd.key,{s:'hidden',t:Date.now()}); hidden++; }   // 화면 가장자리 후보는 빼고
   }
   return {seen,hidden};
 }
+function visUnpin(){ for(const v of VIS.m.values()) if(v.s==='seen') v.d=null; }   // v3.18 손으로 끌면 ✓ 이름표도 같이 움직인다 — AI가 본 자리에 묶여 있으면 끌어도 ✓ 만 제자리라 어긋나 보였다(12-03). 확인(✓)은 그대로
 function visSum(){ const se=[],hi=[]; for(const [k,v] of VIS.m){ if(v.s==='seen') se.push([k,+visR(v).toFixed(1),+v.re.toFixed(1)]); else hi.push(k); }
   return {on:visOn(),n:VIS.n,seen:se.slice(0,30),hidden:hi.slice(0,30),blk:VIS.blk.length}; }
 function visTick(){
@@ -839,9 +846,9 @@ async function visCheck(h){
   status((v.seen+v.hidden?`👀 AI 확인 — 보임 ${v.seen} · 안 보임 ${v.hidden}`:'👀 AI가 건물을 못 알아봤어요 — 트인 쪽을 비춰 보세요')+(fx?` · 🧭 방향 ${fmtD(-S.lastFix)} 맞춤`:''));
 }
 // v3.17 보임 확인 답으로도 방향을 고친다 — 켤 때 맞춤이 실패했거나(Gemini 붐빔 → 가벼운 모델), 폰을 돌리거나 시간이 지나 어긋나도 저절로(11-24 밤: 손으로 여섯 번 끌어 맞춤).
-//  손으로 막 맞췄으면 30초는 손을 믿는다 · 1.5° 넘게 어긋나야 · 가벼운 모델(Lite) 답은 셋 이상이 같은 만큼 어긋나야 · 20° 넘게는 안 돌린다(크게 틀린 건 켤 때 맞춤·사방 찾기 몫)
+//  손으로 막 맞췄으면 30초는 손을 믿는다 · 1.5° 넘게 어긋나야 · v3.18 셋 이상(가벼운 모델 Lite 는 넷)이 같은 만큼 어긋나야 — 둘만 보고 돌리면 AI가 둘을 잘못 짚었을 때 엉뚱하게 돌아간다(12-03 집: 트리마제·대림아파트가 같이 14° 어긋나 보였지만 방향은 맞았다) · 45° 까지
 function visFix(a){
   if(!autoOn()||Date.now()-(S.dragT||0)<30000) return null;
   const lite=/lite[^→]*\sOK\s/.test(a.res.how||'');
-  S.lastFix=null; const msg=aiFix(a,true,{tag:'vis',minIn:lite?3:2,minMove:1.5,maxMove:20}); return S.lastFix?msg:null;
+  S.lastFix=null; const msg=aiFix(a,true,{tag:'vis',minIn:lite?4:3,bigMinIn:3,minMove:1.5,maxMove:45}); return S.lastFix?msg:null;
 }
