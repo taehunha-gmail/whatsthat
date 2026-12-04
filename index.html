@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 <video id="cam" playsinline muted autoplay></video>
@@ -39,6 +39,7 @@
 
 <div id="calibPanel" hidden>
   <p><b>방향 맞추기</b> — 평소에는 이 창 없이 <b>화면을 좌우로 끌어</b> 이름표를 건물 위에 놓으면 됩니다. 여기서는 아는 건물(예: 롯데타워)을 가운데 <b>+</b>에 두고 그 이름을 누르거나, 막대로 돌립니다.</p>
+  <p class="legend">🧭 단추 테두리 = 방향 믿음 · 🟢 AI(또는 손)로 확인됨 · 🟡 나침반만 · 🔴 나침반 불안정이거나 AI가 «어긋남»을 봄</p>
   <div id="calibList"></div>
   <label>방향 <input id="hdg" type="range" min="-60" max="60" step="0.5" value="0"> <span id="hdgV">0°</span></label>
   <label>화각 <input id="fov" type="range" min="50" max="85" step="0.5" value="67"> <span id="fovV">67°</span></label>
@@ -62,6 +63,6 @@
 
 <div id="err" hidden></div>
 <button id="sensor" hidden>🧭 방향 센서 켜기</button>
-<script src="app.js?v=30"></script>
+<script src="app.js?v=31"></script>
 </body>
 </html>

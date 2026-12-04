@@ -32,3 +32,9 @@ button{font:inherit;border:0;border-radius:14px;padding:12px 22px;background:#00
 #status{max-width:94vw;overflow:hidden;text-overflow:ellipsis}
 #status b{display:block;margin-top:2px;font-size:13px;font-weight:600;white-space:normal;text-align:center;line-height:1.35}   /* v3.10 알림은 둘째 줄 */
 #bar #mode{font-size:14px;font-weight:700}
+/* v3.19 믿음 표시등 — 🧭 단추 테두리: 초록 확인됨 · 노랑 나침반만 · 빨강 조심 */
+#bar #calib.tg{box-shadow:0 0 0 3px #34c759}
+#bar #calib.ty{box-shadow:0 0 0 3px #ffcc00}
+#bar #calib.tr{box-shadow:0 0 0 3px #ff3b30;animation:trp 1.6s ease-in-out infinite}
+@keyframes trp{50%{box-shadow:0 0 0 3px #ff3b30,0 0 0 9px rgba(255,59,48,.4)}}
+#calibPanel .legend{font-size:13px;opacity:.9}
