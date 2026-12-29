@@ -1,0 +1,2 @@
+{"name":"저게뭐야?","short_name":"저게뭐야","description":"카메라를 들면 보이는 건물과 산에 이름표가 붙습니다.","lang":"ko","start_url":"./","scope":"./","display":"standalone","background_color":"#1f1c50","theme_color":"#1f1c50","categories":["travel","education"],
+ "icons":[{"src":"icon-180.png","sizes":"180x180","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png"}]}
